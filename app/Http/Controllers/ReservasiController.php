@@ -7,56 +7,193 @@ use App\Models\Meja;
 use App\Models\Reservasi;
 use Illuminate\Http\Request;
 
+/**
+ * Controller untuk seluruh alur reservasi (LK 8)
+ * serta fitur manajemen daftar reservasi dari LK 5 (lihat, ubah status, hapus).
+ */
 class ReservasiController extends Controller
 {
-    // Menampilkan halaman utama
+    /**
+     * Menampilkan halaman daftar seluruh reservasi beserta ringkasan status.
+     * (Fitur utama dari LK 5 yang tetap dipertahankan.)
+     */
     public function index()
     {
+        // Eager loading relasi `pelanggan` dan `meja` untuk mencegah query N+1,
+        // lalu urutkan dari reservasi yang paling baru dibuat.
         $reservasi = Reservasi::with(['pelanggan', 'meja'])
             ->latest()
             ->get();
 
-        $meja = Meja::all();
+        // Data meja diurutkan untuk keperluan referensi di halaman.
+        $meja = Meja::orderBy('nomor_meja')->get();
 
-        return view('reservasi.index', compact('reservasi', 'meja'));
+        // Menghitung statistik status reservasi untuk kartu ringkasan.
+        $totalReservasi = $reservasi->count();
+        $menunggu = $reservasi->where('status', 'menunggu')->count();
+        $dikonfirmasi = $reservasi->where('status', 'dikonfirmasi')->count();
+        $dibatalkan = $reservasi->where('status', 'dibatalkan')->count();
+
+        return view('reservasi.index', compact(
+            'reservasi',
+            'meja',
+            'totalReservasi',
+            'menunggu',
+            'dikonfirmasi',
+            'dibatalkan'
+        ));
     }
 
-    // Menyimpan reservasi
+    /**
+     * Menampilkan halaman formulir reservasi yang terpisah.
+     * Mendukung pemilihan meja otomatis dari URL (?meja_id=...) dan pemulihan draft session.
+     */
+    public function create(Request $request)
+    {
+        // Ambil semua meja agar bisa ditampilkan di dropdown (meja tak tersedia dinonaktifkan).
+        $meja = Meja::orderBy('nomor_meja')->get();
+
+        // Prioritaskan input lama (saat validasi gagal), lalu query string meja_id dari beranda/daftar meja.
+        $selectedMejaId = old('meja_id', $request->query('meja_id'));
+
+        // Ambil draft reservasi dari session (jika pengguna kembali dari halaman konfirmasi untuk ubah data).
+        $draft = session('reservasi_draft', []);
+
+        // Jika tidak ada old input dan pengguna tidak memilih meja baru lewat URL,
+        // gunakan pilihan meja yang sebelumnya tersimpan di draft.
+        if (!old() && !empty($draft) && !$request->has('meja_id')) {
+            $selectedMejaId = $draft['meja_id'] ?? $selectedMejaId;
+        }
+
+        return view('reservasi.create', compact('meja', 'selectedMejaId', 'draft'));
+    }
+
+    /**
+     * Memvalidasi data formulir reservasi terlebih dahulu dan menyimpannya sementara
+     * di session (`reservasi_draft`) sebelum diarahkan ke halaman konfirmasi.
+     */
+    public function konfirmasi(Request $request)
+    {
+        // Jalankan validasi dasar input formulir.
+        $validated = $this->validateReservasi($request);
+
+        // Ambil data meja yang dipilih untuk pemeriksaan bisnis (status & kapasitas).
+        $meja = Meja::findOrFail($validated['meja_id']);
+
+        // Tolak jika meja yang dipilih sedang tidak berstatus 'tersedia'.
+        if ($meja->status !== 'tersedia') {
+            return back()
+                ->withInput()
+                ->withErrors(['meja_id' => 'Meja ' . $meja->nomor_meja . ' saat ini tidak tersedia untuk dipesan.']);
+        }
+
+        // Tolak jika jumlah tamu melebihi kapasitas maksimal meja yang dipilih.
+        if ($validated['jumlah_tamu'] > $meja->kapasitas) {
+            return back()
+                ->withInput()
+                ->withErrors(['jumlah_tamu' => 'Jumlah tamu (' . $validated['jumlah_tamu'] . ' orang) melebihi kapasitas meja ' . $meja->nomor_meja . ' (' . $meja->kapasitas . ' orang).']);
+        }
+
+        // Simpan data yang sudah valid ke session (belum ditulis ke database!).
+        session(['reservasi_draft' => $validated]);
+
+        // Gunakan redirect (pola Post/Redirect/Get) agar refresh halaman konfirmasi aman.
+        return redirect()->route('reservasi.konfirmasi.show');
+    }
+
+    /**
+     * Menampilkan halaman konfirmasi agar pelanggan dapat memeriksa detail
+     * reservasi sebelum benar-benar disimpan ke database.
+     */
+    public function showKonfirmasi()
+    {
+        // Ambil data draft dari session.
+        $data = session('reservasi_draft');
+
+        // Jika belum ada draft (misal akses URL langsung), kembalikan ke form reservasi.
+        if (!$data) {
+            return redirect()->route('reservasi.create')
+                ->with('error', 'Silakan lengkapi formulir reservasi terlebih dahulu.');
+        }
+
+        // Pastikan meja yang ada di draft masih tersedia di database.
+        $meja = Meja::find($data['meja_id']);
+        if (!$meja) {
+            session()->forget('reservasi_draft');
+            return redirect()->route('reservasi.create')
+                ->with('error', 'Meja yang dipilih sudah tidak ditemukan. Silakan pilih meja lain.');
+        }
+
+        return view('reservasi.konfirmasi', compact('data', 'meja'));
+    }
+
+    /**
+     * Menyimpan reservasi secara permanen ke database setelah dikonfirmasi,
+     * lalu mengarahkan pengguna ke halaman bukti/tiket reservasi berhasil.
+     */
     public function store(Request $request)
     {
-        $request->validate([
-            'nama' => 'required',
-            'email' => 'required|email',
-            'no_hp' => 'required',
-            'meja_id' => 'required|exists:meja,id',
-            'tanggal' => 'required|date',
-            'jam' => 'required',
-            'jumlah_tamu' => 'required|integer|min:1',
-        ]);
+        // Validasi ulang di sisi server untuk mencegah manipulasi input dari browser.
+        $validated = $this->validateReservasi($request);
 
-        $pelanggan = Pelanggan::firstOrCreate(
-            ['email' => $request->email],
+        // Cek ulang keberadaan, kapasitas, dan status meja saat penyimpanan.
+        $meja = Meja::findOrFail($validated['meja_id']);
+
+        if ($validated['jumlah_tamu'] > $meja->kapasitas) {
+            return redirect()->route('reservasi.create')
+                ->withInput()
+                ->withErrors(['jumlah_tamu' => 'Jumlah tamu (' . $validated['jumlah_tamu'] . ' orang) melebihi kapasitas meja ' . $meja->nomor_meja . ' (' . $meja->kapasitas . ' orang).']);
+        }
+
+        if ($meja->status !== 'tersedia') {
+            return redirect()->route('reservasi.create')
+                ->withInput()
+                ->withErrors(['meja_id' => 'Meja ' . $meja->nomor_meja . ' saat ini tidak tersedia untuk dipesan.']);
+        }
+
+        // Simpan atau perbarui data pelanggan berdasarkan email unik agar tidak duplikat.
+        $pelanggan = Pelanggan::updateOrCreate(
+            ['email' => $validated['email']],
             [
-                'nama' => $request->nama,
-                'no_hp' => $request->no_hp
+                'nama' => $validated['nama'],
+                'no_hp' => $validated['no_hp'],
             ]
         );
 
-        Reservasi::create([
+        // Buat record reservasi baru dengan status awal 'menunggu'.
+        $reservasi = Reservasi::create([
             'pelanggan_id' => $pelanggan->id,
-            'meja_id' => $request->meja_id,
-            'tanggal' => $request->tanggal,
-            'jam' => $request->jam,
-            'jumlah_tamu' => $request->jumlah_tamu,
-            'catatan' => $request->catatan,
-            'status' => 'menunggu'
+            'meja_id' => $validated['meja_id'],
+            'tanggal' => $validated['tanggal'],
+            'jam' => $validated['jam'],
+            'jumlah_tamu' => $validated['jumlah_tamu'],
+            'catatan' => $validated['catatan'] ?? null,
+            'status' => 'menunggu',
         ]);
 
-        return redirect()->route('reservasi.index')
-            ->with('success', 'Reservasi berhasil ditambahkan!');
+        // Bersihkan draft di session karena reservasi sudah berhasil disimpan.
+        session()->forget('reservasi_draft');
+
+        // Arahkan ke halaman bukti reservasi / tiket untuk ID reservasi yang baru dibuat.
+        return redirect()->route('reservasi.sukses', $reservasi->id)
+            ->with('success', 'Reservasi berhasil dibuat dan disimpan!');
     }
 
-    // Menghapus reservasi
+    /**
+     * Menampilkan halaman reservasi berhasil lengkap dengan bukti atau tiket reservasi.
+     */
+    public function sukses($id)
+    {
+        // Ambil reservasi beserta data pelanggan dan meja; jika ID tidak ada tampilkan 404.
+        $reservasi = Reservasi::with(['pelanggan', 'meja'])->findOrFail($id);
+
+        return view('reservasi.sukses', compact('reservasi'));
+    }
+
+    /**
+     * Menghapus data reservasi dari database.
+     * (Fitur LK 5 dipertahankan.)
+     */
     public function destroy($id)
     {
         Reservasi::findOrFail($id)->delete();
@@ -64,19 +201,53 @@ class ReservasiController extends Controller
         return redirect()->route('reservasi.index')
             ->with('success', 'Reservasi berhasil dihapus!');
     }
-    // Mengubah status reservasi
+
+    /**
+     * Memperbarui status reservasi (menunggu, dikonfirmasi, atau dibatalkan).
+     * (Fitur LK 5 dipertahankan.)
+     */
     public function updateStatus(Request $request, $id)
     {
-    $request->validate([
-        'status' => 'required|in:menunggu,dikonfirmasi,dibatalkan'
-    ]);
+        $request->validate([
+            'status' => 'required|in:menunggu,dikonfirmasi,dibatalkan',
+        ]);
 
-    $reservasi = Reservasi::findOrFail($id);
-    $reservasi->update([
-        'status' => $request->status
-    ]);
+        $reservasi = Reservasi::findOrFail($id);
+        $reservasi->update([
+            'status' => $request->status,
+        ]);
 
-    return redirect()->route('reservasi.index')
-        ->with('success', 'Status reservasi berhasil diperbarui!');
+        return redirect()->route('reservasi.index')
+            ->with('success', 'Status reservasi berhasil diperbarui!');
+    }
+
+    /**
+     * Method pembantu privat untuk memusatkan aturan dan pesan validasi reservasi
+     * agar dapat dipakai ulang oleh method `konfirmasi()` dan `store()`.
+     */
+    private function validateReservasi(Request $request): array
+    {
+        return $request->validate([
+            'nama' => 'required|string|max:120',
+            'email' => 'required|email|max:120',
+            'no_hp' => 'required|string|max:25',
+            'meja_id' => 'required|exists:meja,id',
+            'tanggal' => 'required|date',
+            'jam' => 'required',
+            'jumlah_tamu' => 'required|integer|min:1',
+            'catatan' => 'nullable|string|max:500',
+        ], [
+            'nama.required' => 'Nama pelanggan wajib diisi.',
+            'email.required' => 'Email wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'no_hp.required' => 'Nomor HP wajib diisi.',
+            'meja_id.required' => 'Silakan pilih meja restoran.',
+            'meja_id.exists' => 'Meja yang dipilih tidak ditemukan.',
+            'tanggal.required' => 'Tanggal reservasi wajib diisi.',
+            'jam.required' => 'Jam reservasi wajib diisi.',
+            'jumlah_tamu.required' => 'Jumlah tamu wajib diisi.',
+            'jumlah_tamu.integer' => 'Jumlah tamu harus berupa angka.',
+            'jumlah_tamu.min' => 'Jumlah tamu minimal 1 orang.',
+        ]);
     }
 }
