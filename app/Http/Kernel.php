@@ -64,5 +64,7 @@ class Kernel extends HttpKernel
         'signed' => \App\Http\Middleware\ValidateSignature::class,
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
+        // Alias middleware khusus untuk membatasi akses berdasarkan role ('admin' / 'user')
+        'role' => \App\Http\Middleware\RoleMiddleware::class,
     ];
 }

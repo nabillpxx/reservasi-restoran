@@ -2,16 +2,19 @@
 
 namespace App\Http\Middleware;
 
-use App\Providers\RouteServiceProvider;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
+/**
+ * Middleware guest: mencegah user yang sudah login membuka halaman login/register lagi,
+ * lalu langsung mengarahkannya ke dashboard sesuai role masing-masing.
+ */
 class RedirectIfAuthenticated
 {
     /**
-     * Handle an incoming request.
+     * Menangani request masuk pada route khusus tamu (guest).
      *
      * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
      */
@@ -21,7 +24,11 @@ class RedirectIfAuthenticated
 
         foreach ($guards as $guard) {
             if (Auth::guard($guard)->check()) {
-                return redirect(RouteServiceProvider::HOME);
+                // Arahkan Admin ke dashboard admin, User ke dashboard user.
+                $user = Auth::guard($guard)->user();
+                $targetRoute = $user->isAdmin() ? 'admin.dashboard' : 'user.dashboard';
+
+                return redirect()->route($targetRoute);
             }
         }
 

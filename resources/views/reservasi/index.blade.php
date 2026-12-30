@@ -1,182 +1,151 @@
+{{--
+    Halaman Daftar Reservasi (resources/views/reservasi/index.blade.php)
+    --------------------------------------------------------------------
+    Menampilkan seluruh data reservasi, ekspor laporan PDF (Dompdf),
+    ubah status langsung, tautan tiket & PDF per reservasi, dan hapus (SweetAlert2).
+--}}
+@extends('layouts.admin')
 
-<!DOCTYPE html>
-<html lang="id">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Reservasi Meja Restoran</title>
+@section('title', 'Data Reservasi')
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-</head>
-<body class="bg-light">
-
-<div class="container py-5">
-
-    <div class="text-center mb-4">
-        <h1 class="fw-bold text-success">Reservasi Meja Restoran</h1>
-        <p class="text-muted">Sistem Pemesanan Meja Restoran Online</p>
+@section('content')
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4 pb-3 border-bottom" style="border-color: var(--border-line) !important;">
+    <div>
+        <h1 class="h2 fw-semibold mb-1">Data Reservasi</h1>
+        <p class="small text-muted-warm mb-0">Kelola status pemesanan meja, unduh tiket pelanggan, atau ekspor laporan ke PDF.</p>
     </div>
 
-    @if(session('success'))
-        <div class="alert alert-success">
-            {{ session('success') }}
-        </div>
-    @endif
-
-    @if($errors->any())
-        <div class="alert alert-danger">
-            <ul class="mb-0">
-                @foreach($errors->all() as $error)
-                    <li>{{ $error }}</li>
-                @endforeach
+    <div class="d-flex flex-wrap gap-2">
+        {{-- Dropdown ekspor laporan PDF berdasarkan status --}}
+        <div class="dropdown">
+            <button class="btn btn-accent dropdown-toggle px-3" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                <i class="bi bi-file-earmark-pdf me-1"></i> Ekspor PDF
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end py-1" style="border: 1px solid var(--border-line); border-radius: 8px; box-shadow: 0 6px 18px rgba(31,27,24,0.08);">
+                <li><a class="dropdown-item small py-2" href="{{ route('reservasi.exportPdf') }}">Semua Status ({{ $totalReservasi }})</a></li>
+                <li><hr class="dropdown-divider my-1"></li>
+                <li><a class="dropdown-item small py-2" href="{{ route('reservasi.exportPdf', ['status' => 'menunggu']) }}">Hanya Menunggu ({{ $menunggu }})</a></li>
+                <li><a class="dropdown-item small py-2" href="{{ route('reservasi.exportPdf', ['status' => 'dikonfirmasi']) }}">Hanya Dikonfirmasi ({{ $dikonfirmasi }})</a></li>
+                <li><a class="dropdown-item small py-2" href="{{ route('reservasi.exportPdf', ['status' => 'dibatalkan']) }}">Hanya Dibatalkan ({{ $dibatalkan }})</a></li>
             </ul>
         </div>
-    @endif
 
-    <div class="card shadow-sm mb-4">
-        <div class="card-header bg-success text-white">
-            <h5 class="mb-0">Formulir Reservasi</h5>
-        </div>
+        <a href="{{ route('reservasi.create') }}" class="btn btn-brand px-3">
+            <i class="bi bi-plus-lg me-1"></i> Tambah Reservasi
+        </a>
+    </div>
+</div>
 
-        <div class="card-body">
-            <form action="{{ route('reservasi.store') }}" method="POST">
-                @csrf
-
-                <div class="row">
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Nama Pelanggan</label>
-                        <input type="text" name="nama" class="form-control" required>
-                    </div>
-
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Email</label>
-                        <input type="email" name="email" class="form-control" required>
-                    </div>
-
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Nomor HP</label>
-                        <input type="text" name="no_hp" class="form-control" required>
-                    </div>
-
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Pilih Meja</label>
-                        <select name="meja_id" class="form-select" required>
-                            <option value="">Pilih Meja</option>
-                            @foreach($meja as $m)
-                                <option value="{{ $m->id }}">
-                                    {{ $m->nomor_meja }} - Kapasitas {{ $m->kapasitas }} orang
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Tanggal Reservasi</label>
-                        <input type="date" name="tanggal" class="form-control" required>
-                    </div>
-
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Jam Reservasi</label>
-                        <input type="time" name="jam" class="form-control" required>
-                    </div>
-
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Jumlah Tamu</label>
-                        <input type="number" name="jumlah_tamu" class="form-control" min="1" required>
-                    </div>
-
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Catatan</label>
-                        <textarea name="catatan" class="form-control"></textarea>
-                    </div>
-                </div>
-
-                <button type="submit" class="btn btn-success">
-                    Simpan Reservasi
-                </button>
-            </form>
+{{-- Statistik reservasi --}}
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+        <div class="stat-block stat-teal">
+            <div class="stat-label mb-1">Total Reservasi</div>
+            <div class="stat-num" style="color: var(--teal);">{{ $totalReservasi }}</div>
         </div>
     </div>
-
-    <div class="card shadow-sm">
-        <div class="card-header bg-dark text-white">
-            <h5 class="mb-0">Daftar Reservasi</h5>
+    <div class="col-6 col-md-3">
+        <div class="stat-block stat-gold">
+            <div class="stat-label mb-1">Menunggu</div>
+            <div class="stat-num" style="color: var(--warn-ink);">{{ $menunggu }}</div>
         </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-block stat-green">
+            <div class="stat-label mb-1">Dikonfirmasi</div>
+            <div class="stat-num" style="color: var(--ok-ink);">{{ $dikonfirmasi }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-block stat-err">
+            <div class="stat-label mb-1">Dibatalkan</div>
+            <div class="stat-num" style="color: var(--err-ink);">{{ $dibatalkan }}</div>
+        </div>
+    </div>
+</div>
 
-        <div class="card-body table-responsive">
-            <table class="table table-bordered table-striped">
-                <thead class="table-success">
+{{-- Tabel daftar reservasi --}}
+<div class="panel overflow-hidden">
+    <div class="panel-header d-flex justify-content-between align-items-center">
+        <h2 class="h5 fw-semibold mb-0">Daftar Reservasi Pelanggan</h2>
+        <span class="tag tag-neutral">{{ $totalReservasi }} data</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-clean mb-0">
+            <thead>
+                <tr>
+                    <th class="ps-4">No</th>
+                    <th>Kode</th>
+                    <th>Pelanggan</th>
+                    <th>Meja</th>
+                    <th>Tanggal</th>
+                    <th>Jam</th>
+                    <th>Tamu</th>
+                    <th style="min-width: 145px;">Status</th>
+                    <th class="text-end pe-4" style="min-width: 210px;">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($reservasi as $r)
                     <tr>
-                        <th>No</th>
-                        <th>Pelanggan</th>
-                        <th>Meja</th>
-                        <th>Tanggal</th>
-                        <th>Jam</th>
-                        <th>Jumlah Tamu</th>
-                        <th>Status</th>
-                        <th>Aksi</th>
-                    </tr>
-                </thead>
-
-                <tbody>
-                    @forelse($reservasi as $r)
-                        <tr>
-                            <td>{{ $loop->iteration }}</td>
-                            <td>{{ $r->pelanggan->nama }}</td>
-                            <td>{{ $r->meja->nomor_meja }}</td>
-                            <td>{{ $r->tanggal }}</td>
-                            <td>{{ $r->jam }}</td>
-                            <td>{{ $r->jumlah_tamu }}</td>
-                            <td>
-    <form action="{{ route('reservasi.updateStatus', $r->id) }}"
-          method="POST">
-        @csrf
-        @method('PATCH')
-
-        <select name="status" class="form-select form-select-sm"
-                onchange="this.form.submit()">
-            <option value="menunggu"
-                {{ $r->status == 'menunggu' ? 'selected' : '' }}>
-                Menunggu
-            </option>
-
-            <option value="dikonfirmasi"
-                {{ $r->status == 'dikonfirmasi' ? 'selected' : '' }}>
-                Dikonfirmasi
-            </option>
-
-            <option value="dibatalkan"
-                {{ $r->status == 'dibatalkan' ? 'selected' : '' }}>
-                Dibatalkan
-            </option>
-        </select>
-    </form>
-</td>
-                            <td>
+                        <td class="ps-4 text-muted-warm tabular-nums">{{ $loop->iteration }}</td>
+                        <td>
+                            <span class="font-monospace small fw-semibold" style="color: var(--brand);">{{ $r->kode_reservasi }}</span>
+                        </td>
+                        <td>
+                            <div class="fw-semibold">{{ $r->pelanggan->nama }}</div>
+                            <div class="small text-muted-warm">{{ $r->pelanggan->no_hp }}</div>
+                        </td>
+                        <td>
+                            <span class="tag tag-neutral fw-semibold">{{ $r->meja->nomor_meja }}</span>
+                        </td>
+                        <td class="tabular-nums">{{ \Carbon\Carbon::parse($r->tanggal)->translatedFormat('d M Y') }}</td>
+                        <td class="tabular-nums">{{ \Carbon\Carbon::parse($r->jam)->format('H:i') }}</td>
+                        <td>{{ $r->jumlah_tamu }} org</td>
+                        <td>
+                            <form action="{{ route('reservasi.updateStatus', $r->id) }}" method="POST">
+                                @csrf
+                                @method('PATCH')
+                                <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
+                                    <option value="menunggu" {{ $r->status === 'menunggu' ? 'selected' : '' }}>Menunggu</option>
+                                    <option value="dikonfirmasi" {{ $r->status === 'dikonfirmasi' ? 'selected' : '' }}>Dikonfirmasi</option>
+                                    <option value="dibatalkan" {{ $r->status === 'dibatalkan' ? 'selected' : '' }}>Dibatalkan</option>
+                                </select>
+                            </form>
+                        </td>
+                        <td class="text-end pe-4">
+                            <div class="d-inline-flex gap-1">
+                                <a href="{{ route('reservasi.sukses', $r->id) }}" class="btn btn-sm btn-line" title="Lihat Tiket">
+                                    Tiket
+                                </a>
+                                <a href="{{ route('reservasi.pdf', $r->id) }}" class="btn btn-sm btn-outline-brand" title="Unduh Tiket PDF">
+                                    <i class="bi bi-file-earmark-pdf"></i>
+                                </a>
                                 <form action="{{ route('reservasi.destroy', $r->id) }}"
                                       method="POST"
-                                      onsubmit="return confirm('Hapus reservasi ini?')">
+                                      class="d-inline"
+                                      data-confirm="Data reservasi {{ $r->kode_reservasi }} atas nama {{ $r->pelanggan->nama }} akan dihapus permanen."
+                                      data-confirm-title="Hapus reservasi?"
+                                      data-confirm-btn="Ya, Hapus">
                                     @csrf
                                     @method('DELETE')
-                                    <button type="submit" class="btn btn-danger btn-sm">
+                                    <button type="submit" class="btn btn-sm btn-danger-soft" title="Hapus Reservasi">
                                         Hapus
                                     </button>
                                 </form>
-                            </td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="8" class="text-center">
-                                Belum ada data reservasi.
-                            </td>
-                        </tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
+                            </div>
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="9" class="text-center py-5 text-muted-warm">
+                            Belum ada data reservasi. Klik <strong>Tambah Reservasi</strong> untuk membuat pemesanan baru.
+                        </td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
     </div>
-
 </div>
-
-</body>
-</html>
+@endsection
